@@ -64,3 +64,17 @@ The web app always binds to `0.0.0.0:5000`.
 | GET    | `/api/engines`      | list reverse-search engines              |
 
 Data lives in `data/` (uploads, db, thumbnails, index.json).
+
+## Screenshots
+
+Run the app (`python app.py`), open http://localhost:5000, and capture:
+
+| Home (Search) | Library | Duplicates |
+|---|---|---|
+| ![Home](docs/screenshot-home.png) | ![Library](docs/screenshot-library.png) | ![Duplicates](docs/screenshot-duplicates.png) |
+
+> Tip: drop your screenshots into a `docs/` folder with those filenames and they will render here automatically.
+
+## License
+
+MIT — see [LICENSE](LICENSE).
