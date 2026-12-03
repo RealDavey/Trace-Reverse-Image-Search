@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Trace — Reverse Image Search</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%236366f1' stroke-width='2.4' stroke-linecap='round'%3E%3Ccircle cx='10.5' cy='10.5' r='7'/%3E%3Cline x1='21' y1='21' x2='15.5' y2='15.5'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="/static/style.css?v=3" />
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" id="brandHome" href="/" title="Go to home" aria-label="Trace — go to home">
+      <div class="logo-badge">
+        <svg class="brand-logo" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="10.5" cy="10.5" r="7"></circle>
+          <line x1="21" y1="21" x2="15.5" y2="15.5"></line>
+        </svg>
+      </div>
+      <div>
+        <h1>Trace</h1>
+        <p class="tag">Reverse image search &amp; visual duplicate finder</p>
+      </div>
+    </a>
+    <nav class="tabs">
+      <button class="tab active" data-view="search">
+        <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+        Search
+      </button>
+      <button class="tab" data-view="library">
+        <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"></rect><circle cx="8.5" cy="8.5" r="1.5"></circle><path d="M21 15l-5-5L5 21"></path></svg>
+        Library
+      </button>
+      <button class="tab" data-view="dupes">
+        <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 2 7 12 12 22 7 12 2"></polygon><polyline points="2 17 12 22 22 17"></polyline><polyline points="2 12 12 17 22 12"></polyline></svg>
+        Duplicates
+      </button>
+    </nav>
+  </header>
+
+  <!-- ============ SEARCH ============ -->
+  <section id="view-search" class="view active">
+    <div class="hero">
+      <span class="hero-badge">
+        <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+        Reverse image search
+      </span>
+      <h1 class="hero-title">Find any image, <span class="accent">anywhere.</span></h1>
+      <p class="hero-sub">Drop a photo and we'll find matches in your library — then trace it across the web. No sign-up, nothing leaves your device.</p>
+
+      <div class="hero-feats">
+        <span class="feat">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg>
+          100% private — runs locally
+        </span>
+        <span class="feat">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+          Perceptual hashing (aHash · dHash · pHash)
+        </span>
+        <span class="feat">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="2" y1="12" x2="22" y2="12"></line><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path></svg>
+          5 web engines — Lens, Bing, TinEye, Yandex, Baidu
+        </span>
+      </div>
+
+      <div id="dropzone" class="dropzone">
+        <input type="file" id="fileInput" accept="image/*" hidden />
+        <div class="dz-icon">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg>
+        </div>
+        <p class="dz-title">Drop an image here</p>
+        <p class="dz-sub">or <span class="link">browse files</span> &mdash; JPG, PNG, WEBP, GIF, BMP (up to 64&nbsp;MB)</p>
+        <p class="dz-sub">&hellip;or paste an image URL to trace it directly:</p>
+        <div class="url-row">
+          <input type="text" id="urlInput" placeholder="https://example.com/photo.jpg" />
+          <button id="urlBtn" class="btn ghost">
+            <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+            Search URL
+          </button>
+        </div>
+      </div>
+
+      <div class="steps">
+        <div class="step">
+          <div class="step-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg>
+          </div>
+          <h3>1. Drop an image</h3>
+          <p>Upload a photo or paste a URL. Trace fingerprints it with perceptual hashing.</p>
+        </div>
+        <div class="step">
+          <div class="step-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"></rect><circle cx="8.5" cy="8.5" r="1.5"></circle><path d="M21 15l-5-5L5 21"></path></svg>
+          </div>
+          <h3>2. Match your library</h3>
+          <p>Exact duplicates, near-dupes and visually similar images — ranked by score.</p>
+        </div>
+        <div class="step">
+          <div class="step-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="2" y1="12" x2="22" y2="12"></line><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path></svg>
+          </div>
+          <h3>3. Trace the web</h3>
+          <p>One click sends the image to Google Lens, Bing, TinEye, Yandex and Baidu.</p>
+        </div>
+      </div>
+    </div>
+
+    <div id="results" class="hidden">
+      <div class="result-head">
+        <div class="query-card">
+          <img id="queryImg" alt="query" />
+          <div>
+            <strong>Query image</strong>
+            <div id="queryMeta" class="muted"></div>
+          </div>
+        </div>
+        <div class="head-actions">
+          <button id="addToLib" class="btn">
+            <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
+            Add to library
+          </button>
+          <button id="deepWeb" class="btn primary">
+            <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="2" y1="12" x2="22" y2="12"></line><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path></svg>
+            Deep web search
+          </button>
+        </div>
+      </div>
+
+      <div id="webEngines" class="engines hidden"></div>
+
+      <h2 class="section-title">
+        Library matches
+        <span id="matchCount" class="badge"></span>
+      </h2>
+      <div id="matchGrid" class="grid"></div>
+    </div>
+  </section>
+
+  <!-- ============ LIBRARY ============ -->
+  <section id="view-library" class="view">
+    <div class="lib-head">
+      <div>
+        <h2>Indexed library</h2>
+        <p id="libMeta" class="muted"></p>
+      </div>
+      <div class="head-actions">
+        <input type="file" id="libFile" accept="image/*" multiple hidden />
+        <button id="addBtn" class="btn primary">
+          <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
+          Add images
+        </button>
+        <button id="clearBtn" class="btn danger">
+          <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path><line x1="10" y1="11" x2="10" y2="17"></line><line x1="14" y1="11" x2="14" y2="17"></line></svg>
+          Clear all
+        </button>
+      </div>
+    </div>
+    <div class="url-row lib-folder">
+      <input type="text" id="folderInput" placeholder="/path/to/photos (server-side folder)" />
+      <button id="folderBtn" class="btn">
+        <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path></svg>
+        Index folder
+      </button>
+    </div>
+    <div id="libGrid" class="grid"></div>
+  </section>
+
+  <!-- ============ DUPLICATES ============ -->
+  <section id="view-dupes" class="view">
+    <div class="lib-head">
+      <div>
+        <h2>Duplicate &amp; near-duplicate clusters</h2>
+        <p class="muted">Groups of images that are visually identical or almost identical.</p>
+      </div>
+      <button id="scanBtn" class="btn primary">
+        <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7V5a2 2 0 0 1 2-2h2"></path><path d="M17 3h2a2 2 0 0 1 2 2v2"></path><path d="M21 17v2a2 2 0 0 1-2 2h-2"></path><path d="M7 21H5a2 2 0 0 1-2-2v-2"></path></svg>
+        Scan library
+      </button>
+    </div>
+    <div id="dupeResult"></div>
+  </section>
+
+  <footer class="footer">Trace — local reverse image search. Your images never leave this device.</footer>
+
+  <div id="toast" class="toast"></div>
+
+  <script src="/static/app.js?v=3"></script>
+</body>
+</html>
