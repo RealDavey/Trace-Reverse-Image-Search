@@ -105,9 +105,31 @@ dropzone.addEventListener("dragover", (e) => {
 });
 dropzone.addEventListener("dragleave", () => dropzone.classList.remove("drag"));
 dropzone.addEventListener("drop", (e) => {
-  e.preventDefault(); dropzone.classList.remove("drag");
+  e.preventDefault(); e.stopPropagation(); dropzone.classList.remove("drag");
   const f = e.dataTransfer.files[0];
   if (f) runSearch(f);
+});
+
+// Never let a stray file-drop navigate the page away (classic "it redirected me" bug).
+// Drops outside the dropzone still search the image — friendly fallback.
+window.addEventListener("dragover", (e) => e.preventDefault());
+window.addEventListener("drop", (e) => {
+  e.preventDefault();
+  if (e.target.closest && e.target.closest("#dropzone")) return; // dropzone handles its own
+  const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+  if (f) {
+    showView("search");
+    runSearch(f);
+    toast("Searching the image you dropped…");
+  }
+});
+
+// Enter keys: URL search + folder indexing (no <form>, so wire it manually)
+$("#urlInput").addEventListener("keydown", (e) => {
+  if (e.key === "Enter") { e.preventDefault(); $("#urlBtn").click(); }
+});
+$("#folderInput").addEventListener("keydown", (e) => {
+  if (e.key === "Enter") { e.preventDefault(); $("#folderBtn").click(); }
 });
 
 $("#urlBtn").addEventListener("click", () => {
@@ -116,36 +138,52 @@ $("#urlBtn").addEventListener("click", () => {
   searchByUrl(u);
 });
 
-async function runSearch(file) {
-  lastQueryUrl = null;
+async function runSearch(file, sourceUrl = null) {
+  lastQueryUrl = sourceUrl;
   lastQueryBlob = file;
   const fd = new FormData();
   fd.append("image", file);
   $("#results").classList.remove("hidden");
+  document.body.classList.add("has-results");
+  $("#matchCount").textContent = "";
   $("#matchGrid").innerHTML =
     Array(6).fill('<div class="shimmer"></div>').join("");
   try {
     const r = await fetch("/api/search", { method: "POST", body: fd });
     const data = await r.json();
-    if (data.error) { toast(data.error); return; }
+    if (data.error) throw new Error(data.error);
     renderSearch(data);
+    $("#results").scrollIntoView({ behavior: "smooth", block: "start" });
   } catch (e) {
-    toast("Search failed");
+    toast(e.message || "Search failed");
+    $("#matchGrid").innerHTML = emptyState(ILLUS.search, "Search didn't finish",
+      "Check the image and your connection, then try again.");
   }
 }
 
 async function searchByUrl(url) {
-  // Fetch remote image and run local search on it
+  if (!/^https?:\/\//i.test(url)) url = "https://" + url;
+  const btn = $("#urlBtn");
+  const orig = btn.innerHTML;
+  btn.disabled = true;
+  btn.textContent = "Fetching…";
   try {
-    toast("Downloading image…");
-    const resp = await fetch(url);
+    // Server-side fetch avoids browser CORS blocks on image hosts
+    const resp = await fetch("/api/fetch-image?url=" + encodeURIComponent(url));
+    if (!resp.ok) {
+      let msg = "Could not fetch that URL";
+      try { const j = await resp.json(); if (j.error) msg = j.error; } catch (_) {}
+      throw new Error(msg);
+    }
     const blob = await resp.blob();
-    const file = new File([blob], "remote.jpg", { type: blob.type });
-    lastQueryBlob = file;
-    lastQueryUrl = url;
-    runSearch(file);
+    if (!blob.size) throw new Error("That URL returned nothing");
+    const file = new File([blob], "remote.jpg", { type: blob.type || "image/jpeg" });
+    await runSearch(file, url);
   } catch (e) {
-    toast("Could not fetch that URL");
+    toast(e.message || "Could not fetch that URL");
+  } finally {
+    btn.disabled = false;
+    btn.innerHTML = orig;
   }
 }
 
@@ -179,7 +217,7 @@ function cardHtml(m) {
   <div class="card" data-id="${m.id}">
     <span class="label ${lc}">${m.label}</span>
     <button class="del" data-del="${m.id}" title="Remove">${svg("x")}</button>
-    <a href="${m.file}" target="_blank"><img src="${m.thumb}" loading="lazy" alt=""></a>
+    <a href="${m.file}" target="_blank" rel="noopener"><img src="${m.thumb}" loading="lazy" alt=""></a>
     <div class="info">
       <div class="fname" title="${m.filename}">${m.filename}</div>
       <div class="meta">${m.width}×${m.height} · ${fmtBytes(m.size_bytes)}</div>
@@ -214,25 +252,36 @@ $("#addToLib").addEventListener("click", async () => {
 });
 
 $("#deepWeb").addEventListener("click", async () => {
+  const box = $("#webEngines");
+  if (!box.classList.contains("hidden")) { box.classList.add("hidden"); return; }
   const res = await fetch("/api/engines");
   const engines = await res.json();
-  const box = $("#webEngines");
+  const img = $("#queryImg");
+  const hosted = img && img.src ? img.src : null;
+  const hn = (window.location.hostname || "").toLowerCase();
+  const isLocal = hn === "localhost" || hn === "0.0.0.0" || hn === "[::1]" ||
+    hn === "::1" || /^127\./.test(hn) || /^192\.168\./.test(hn) ||
+    /^10\./.test(hn) || /^172\.(1[6-9]|2\d|3[01])\./.test(hn);
+  // Prefer the user's original URL; else the hosted query image when publicly reachable
+  const q = lastQueryUrl || (!isLocal ? hosted : null);
   box.innerHTML = engines.map((e) => `
-    <a class="engine" data-name="${e.name}" data-upload="${e.upload}" data-search="${e.search}" target="_blank">
+    <a class="engine" data-name="${e.name}" data-upload="${e.upload}" data-search="${e.search || ""}" target="_blank" rel="noopener">
       <span class="engine-icon">${svg("globe")}</span><span>${e.name}</span>
     </a>`).join("");
-  box.classList.toggle("hidden");
+  box.classList.remove("hidden");
   box.querySelectorAll(".engine").forEach((a) => {
     a.addEventListener("click", (ev) => {
       ev.preventDefault();
-      const url = lastQueryUrl || window.location.origin + $("#queryImg").src;
-      // Engines that support URL-based search use it; others open upload page.
-      const target = lastQueryUrl ? (a.dataset.search + encodeURIComponent(url)) : a.dataset.upload;
+      const canUrl = q && a.dataset.search;
+      const target = canUrl ? (a.dataset.search + encodeURIComponent(q)) : a.dataset.upload;
       window.open(target, "_blank", "noopener");
-      if (!lastQueryUrl) toast("Drop the image into " + a.dataset.name + " (upload tab)");
+      if (canUrl) toast("Opening " + a.dataset.name + " with your image in a new tab");
+      else if (isLocal) toast(a.dataset.name + " can't reach localhost — drop your image in manually");
+      else toast("Opening " + a.dataset.name + " upload page in a new tab");
     });
   });
-  if (box.classList.contains("hidden")) toast("Web engines ready below");
+  box.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  toast("Pick an engine — each opens in a new tab");
 });
 
 // ---------- LIBRARY ----------
@@ -275,7 +324,7 @@ async function loadLibrary() {
     return `
     <div class="card" data-id="${m.id}">
       <button class="del" data-del="${m.id}" title="Remove">${svg("x")}</button>
-      <a href="${m.file}" target="_blank"><img src="${m.thumb}" loading="lazy" alt=""></a>
+      <a href="${m.file}" target="_blank" rel="noopener"><img src="${m.thumb}" loading="lazy" alt=""></a>
       <div class="info">
         <div class="fname" title="${m.filename}">${m.filename}</div>
         <div class="meta">${m.width}×${m.height} · ${fmtBytes(m.size_bytes)}</div>
@@ -332,7 +381,7 @@ $("#scanBtn").addEventListener("click", async () => {
       if (!m) return;
       html += `<div class="card" data-id="${m.id}">
         <button class="del" data-del="${m.id}" title="Remove">${svg("x")}</button>
-        <a href="${m.file}" target="_blank"><img src="${m.thumb}" loading="lazy" alt=""></a>
+        <a href="${m.file}" target="_blank" rel="noopener"><img src="${m.thumb}" loading="lazy" alt=""></a>
         <div class="info"><div class="fname" title="${m.filename}">${m.filename}</div>
         <div class="meta">${m.width}×${m.height}</div></div></div>`;
     });

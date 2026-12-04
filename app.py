@@ -22,10 +22,16 @@ import math
 import time
 import argparse
 import hashlib
+import socket
+import ipaddress
+import urllib.parse
+import urllib.request
+import urllib.error
 from datetime import datetime, timezone
 
 from flask import (
-    Flask, request, jsonify, send_from_directory, render_template, abort
+    Flask, request, jsonify, send_from_directory, send_file,
+    render_template, abort
 )
 from PIL import Image
 
@@ -302,15 +308,15 @@ def index_folder(path, exts=ALLOWED):
 # --------------------------------------------------------------------------- #
 ENGINES = [
     {"name": "Google Lens", "upload": "https://lens.google.com/",
-     "search": "https://lens.google.com/upload?url="},
+     "search": "https://lens.google.com/uploadbyurl?url="},
     {"name": "Bing Visual Search", "upload": "https://www.bing.com/visualsearch",
      "search": "https://www.bing.com/images/search?q=imgurl:"},
     {"name": "TinEye", "upload": "https://tineye.com/",
      "search": "https://tineye.com/search?url="},
     {"name": "Yandex Images", "upload": "https://yandex.com/images/",
-     "search": "https://yandex.com/images/search?url="},
+     "search": "https://yandex.com/images/search?rpt=imageview&url="},
     {"name": "Baidu Image", "upload": "https://image.baidu.com/",
-     "search": "https://image.baidu.com/search/detail?isFromPc=1&image="},
+     "search": ""},  # no reliable URL-search endpoint -> upload-page fallback
 ]
 
 
@@ -380,6 +386,78 @@ def service_worker():
 @app.route("/api/engines")
 def api_engines():
     return jsonify(ENGINES)
+
+
+# --------------------------------------------------------------------------- #
+# Server-side image fetch for "Search URL" (browser fetch is blocked by CORS)
+# --------------------------------------------------------------------------- #
+class _SafeRedirect(urllib.request.HTTPRedirectHandler):
+    """Follow redirects only to public http(s) addresses (SSRF guard)."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        _assert_fetchable(newurl)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def _assert_fetchable(url):
+    parts = urllib.parse.urlparse(url)
+    if parts.scheme not in ("http", "https"):
+        raise ValueError("Only http:// or https:// URLs are supported")
+    host = parts.hostname
+    if not host:
+        raise ValueError("URL has no host")
+    try:
+        infos = socket.getaddrinfo(
+            host, parts.port or (443 if parts.scheme == "https" else 80))
+    except socket.gaierror:
+        raise ValueError("Could not resolve host: %s" % host)
+    for info in infos:
+        try:
+            ip = ipaddress.ip_address(info[4][0].split("%")[0])
+        except ValueError:
+            raise ValueError("Could not parse address for %s" % host)
+        if (ip.is_private or ip.is_loopback or ip.is_link_local
+                or ip.is_reserved or ip.is_multicast or ip.is_unspecified):
+            raise ValueError("That address is not allowed from the server")
+
+
+@app.route("/api/fetch-image")
+def api_fetch_image():
+    """Fetch a remote image server-side and return its bytes."""
+    url = (request.args.get("url") or "").strip()
+    if not url:
+        return jsonify(error="Missing url parameter"), 400
+    if len(url) > 2048:
+        return jsonify(error="URL too long"), 400
+    try:
+        _assert_fetchable(url)
+    except ValueError as e:
+        return jsonify(error=str(e)), 400
+
+    req = urllib.request.Request(url, headers={
+        "User-Agent": "Mozilla/5.0 (Trace image fetcher)",
+        "Accept": "image/*,*/*;q=0.8",
+        "Accept-Encoding": "identity",
+    })
+    opener = urllib.request.build_opener(_SafeRedirect)
+    try:
+        with opener.open(req, timeout=15) as resp:
+            ctype = (resp.headers.get("Content-Type") or "").split(";")[0].strip()
+            clen = resp.headers.get("Content-Length")
+            if clen and clen.isdigit() and int(clen) > 32 * 1024 * 1024:
+                return jsonify(error="Image too large (32 MB max)"), 400
+            data = resp.read(32 * 1024 * 1024 + 1)
+    except ValueError as e:
+        return jsonify(error=str(e)), 400
+    except Exception as e:
+        return jsonify(error="Could not fetch that URL (%s)" % e), 400
+
+    if len(data) > 32 * 1024 * 1024:
+        return jsonify(error="Image too large (32 MB max)"), 400
+    if not data:
+        return jsonify(error="That URL returned nothing"), 400
+    return send_file(io.BytesIO(data),
+                     mimetype=ctype or "application/octet-stream")
 
 
 @app.route("/api/index", methods=["POST"])

@@ -174,6 +174,20 @@ def test_engines_endpoint_has_five_engines_no_emojis(client):
         assert "emoji" not in e
 
 
+def test_fetch_image_endpoint_validates_urls(client):
+    # Missing url
+    assert client.get("/api/fetch-image").status_code == 400
+    # Non-http scheme
+    r = client.get("/api/fetch-image?url=ftp://example.com/x.jpg")
+    assert r.status_code == 400
+    assert "http" in r.get_json()["error"]
+    # Private / loopback addresses are blocked (SSRF guard)
+    for bad in ("http://127.0.0.1/x.jpg", "http://192.168.1.10/x.jpg",
+                "http://169.254.169.254/latest/meta-data/"):
+        r = client.get("/api/fetch-image?url=" + bad)
+        assert r.status_code == 400
+
+
 # --------------------------------------------------------------------------- #
 # Indexing, Search, Duplicates & Deletion API tests
 # --------------------------------------------------------------------------- #
