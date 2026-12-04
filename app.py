@@ -24,6 +24,7 @@ import argparse
 import hashlib
 import socket
 import ipaddress
+import threading
 import urllib.parse
 import urllib.request
 import urllib.error
@@ -34,6 +35,14 @@ from flask import (
     render_template, abort
 )
 from PIL import Image
+import numpy as np
+
+try:  # OpenCV powers deep local matching (ORB features) — optional at runtime
+    import cv2
+except ImportError:  # pragma: no cover
+    cv2 = None
+
+_cv2_local = threading.local()
 
 # --------------------------------------------------------------------------- #
 # Paths
@@ -47,13 +56,14 @@ DATA = UPLOAD = DB = THUMB = INDEX = ""
 
 
 def set_data_dir(path):
-    global DATA, UPLOAD, DB, THUMB, INDEX
+    global DATA, UPLOAD, DB, THUMB, INDEX, FEATURES
     DATA = os.path.abspath(path)
     UPLOAD = os.path.join(DATA, "uploads")
     DB = os.path.join(DATA, "db")
     THUMB = os.path.join(DATA, "thumbnails")
     INDEX = os.path.join(DATA, "index.json")
-    for d in (DATA, UPLOAD, DB, THUMB):
+    FEATURES = os.path.join(DATA, "features")
+    for d in (DATA, UPLOAD, DB, THUMB, FEATURES):
         os.makedirs(d, exist_ok=True)
 
 
@@ -173,6 +183,216 @@ def label_for(score):
 
 
 # --------------------------------------------------------------------------- #
+# Deep local search: color histograms + ORB local features + score fusion
+# All computed on-device — no external APIs involved.
+# --------------------------------------------------------------------------- #
+
+COLOR_BINS = 16          # 16x16 joint hue/saturation histogram = 256 bins
+ORB_MAX_FEATURES = 800
+
+
+def compute_color_hist(img, size=96):
+    """Joint hue/saturation histogram (16x16), normalized to sum 1.
+
+    Lighting-insensitive (value channel ignored) — robust to brightness
+    edits while still capturing the image's palette.
+    """
+    small = img.convert("HSV").resize((size, size), Image.Resampling.BILINEAR)
+    arr = np.asarray(small, dtype=np.uint16)
+    hb = (arr[..., 0] >> 4) & 0x0F          # hue -> 16 bins (PIL hue is 0-255)
+    sb = (arr[..., 1] >> 4) & 0x0F          # saturation -> 16 bins
+    idx = (hb << 4) | sb                    # joint bin 0..255
+    hist = np.bincount(idx.ravel(), minlength=256).astype(np.float32)
+    total = float(hist.sum()) or 1.0
+    return hist / total
+
+
+def hist_intersection(a, b):
+    """Histogram intersection similarity in [0, 1]."""
+    return float(np.minimum(a, b).sum())
+
+
+def _orb_detector():
+    orb = getattr(_cv2_local, "orb", None)
+    if orb is None:
+        # Low edgeThreshold + fastThreshold keeps keypoints alive on small
+        # or smooth images where the defaults would find almost nothing.
+        orb = cv2.ORB_create(nfeatures=ORB_MAX_FEATURES, scaleFactor=1.2,
+                             nlevels=10, edgeThreshold=15, fastThreshold=10)
+        _cv2_local.orb = orb
+    return orb
+
+
+def _bf_matcher():
+    m = getattr(_cv2_local, "bf", None)
+    if m is None:
+        m = cv2.BFMatcher(cv2.NORM_HAMMING)
+        _cv2_local.bf = m
+    return m
+
+
+def compute_orb(img):
+    """ORB keypoints + binary descriptors, or None if unavailable/too sparse."""
+    if cv2 is None:
+        return None
+    work = img
+    if max(img.size) > 1024:                # cap work resolution for speed
+        work = img.copy()
+        work.thumbnail((1024, 1024), Image.Resampling.BILINEAR)
+    gray = np.asarray(work.convert("L"))
+    try:
+        kps, desc = _orb_detector().detectAndCompute(gray, None)
+    except Exception:
+        return None
+    if desc is None or len(kps) < 8:
+        return None
+    pts = np.array([kp.pt for kp in kps], dtype=np.float32)
+    return pts, desc
+
+
+def extract_features(img):
+    return {
+        "hashes": compute_hashes(img),
+        "color": compute_color_hist(img),
+        "orb": compute_orb(img),
+    }
+
+
+def save_features(fid, feats):
+    payload = {"color": feats["color"]}
+    if feats.get("orb") is not None:
+        pts, desc = feats["orb"]
+        payload["pts"] = pts
+        payload["desc"] = desc
+    try:
+        np.savez_compressed(os.path.join(FEATURES, fid + ".npz"), **payload)
+    except Exception:
+        pass                                    # never fail indexing on cache
+
+
+def features_for(item):
+    """Load cached features for an indexed item, rebuilding from the stored
+    image if the cache is missing (pre-existing libraries)."""
+    path = os.path.join(FEATURES, item["id"] + ".npz")
+    if os.path.exists(path):
+        try:
+            with np.load(path) as z:
+                pts = z["pts"] if "pts" in z.files else None
+                desc = z["desc"] if "desc" in z.files else None
+                return {"color": z["color"],
+                        "orb": (pts, desc) if pts is not None else None}
+        except Exception:
+            pass
+    try:
+        with open(os.path.join(DB, item["path"]), "rb") as fh:
+            img = Image.open(fh)
+            img.load()
+            img = img.convert("RGB")
+    except Exception:
+        return None
+    feats = extract_features(img)
+    save_features(item["id"], feats)
+    return feats
+
+
+def orb_similarity(q, t):
+    """Match two ORB feature sets with ratio-test + RANSAC verification.
+
+    Returns a score in [0, 1], or None when there is not enough local
+    evidence to judge (featureless/small images) — callers then rely on
+    the global signals instead.
+    """
+    if q is None or t is None or cv2 is None:
+        return None
+    pq, dq = q
+    pt, dt = t
+    if dq is None or dt is None or len(dq) < 8 or len(dt) < 8:
+        return None
+    try:
+        knn = _bf_matcher().knnMatch(dq, dt, k=2)
+    except Exception:
+        return None
+    good = [m for m, n in knn if m.distance < 0.75 * n.distance]
+    # Sparse keypoints on both sides + almost no matches = ambiguous
+    # (likely a low-texture image) — don't let it override global signals.
+    if min(len(dq), len(dt)) < 40 and len(good) < 6:
+        return None
+    inliers = 0
+    if len(good) >= 8:
+        try:
+            src = np.float32([pq[m.queryIdx] for m in good]).reshape(-1, 1, 2)
+            dst = np.float32([pt[m.trainIdx] for m in good]).reshape(-1, 1, 2)
+            try:
+                cv2.setRNGSeed(12345)          # deterministic RANSAC
+            except Exception:
+                pass
+            _, mask = cv2.findHomography(src, dst, cv2.RANSAC, 4.0)
+            if mask is not None:
+                inliers = int(mask.sum())
+        except Exception:
+            inliers = 0
+    base = min(1.0, len(good) / 30.0)          # match abundance
+    geo = min(1.0, inliers / 14.0)             # geometric consensus
+    return 0.45 * base + 0.55 * geo
+
+
+def fuse_scores(hash_sim, color_sim=None, orb_sim=None):
+    """Fuse global (hash + color) and local (ORB) evidence into one score.
+
+    The combined score is `max(global, global+ORB)`: ORB can boost a weak
+    global match (crops, watermarks) but never punish a strong one when
+    local evidence is thin (low-texture images).
+    """
+    wsum = 0.5
+    acc = 0.5 * hash_sim
+    if color_sim is not None:
+        wsum += 0.3
+        acc += 0.3 * color_sim
+    g = acc / wsum
+    if orb_sim is None:
+        return g
+    a = (acc + 0.5 * orb_sim) / (wsum + 0.5)
+    return max(g, a)
+
+
+def search_library(img, limit=60):
+    """Deep-search the library against `img`.
+
+    Returns (matches, library_size) where each match is a public item
+    extended with `score` (0-100), `label` and a `scores` breakdown
+    ({structure, color, local, ahash, dhash, phash}).
+    """
+    qf = extract_features(img)
+    q_orb = qf["orb"]
+    data = load_index()
+    results = []
+    for it in data["items"].values():
+        hs = [similarity(qf["hashes"][k], it[k])
+              for k in ("ahash", "dhash", "phash")]
+        hsim = sum(hs) / len(hs)
+        csim = osim = None
+        feat = features_for(it)
+        if feat is not None:
+            csim = hist_intersection(qf["color"], feat["color"])
+            osim = orb_similarity(q_orb, feat["orb"])
+        score = fuse_scores(hsim, csim, osim)
+        pub = public_item(it)
+        pub["scores"] = {
+            "structure": round(hsim * 100, 1),
+            "color": round(csim * 100, 1) if csim is not None else None,
+            "local": round(osim * 100, 1) if osim is not None else None,
+            "ahash": round(hs[0] * 100, 1),
+            "dhash": round(hs[1] * 100, 1),
+            "phash": round(hs[2] * 100, 1),
+        }
+        pub["score"] = round(score * 100, 1)
+        pub["label"] = label_for(score)
+        results.append(pub)
+    results.sort(key=lambda m: -m["score"])
+    return results[:limit], len(data["items"])
+
+
+# --------------------------------------------------------------------------- #
 # EXIF extraction
 # --------------------------------------------------------------------------- #
 def _rat(v):
@@ -266,7 +486,9 @@ def add_image_to_db(stream, original_filename):
     thumb.save(os.path.join(THUMB, tname), "JPEG", quality=85)
 
     w, h = img.size
-    hsh = compute_hashes(img)
+    feats = extract_features(img)
+    hsh = feats["hashes"]
+    save_features(file_id, feats)
     item = {
         "id": file_id,
         "filename": original_filename or fname,
@@ -527,33 +749,16 @@ def api_search():
     qid = hashlib.md5(((f.filename or "q") + str(time.time())).encode()).hexdigest()[:12]
     qname = qid + ".jpg"
     img.save(os.path.join(UPLOAD, qname))
-    qh = compute_hashes(img)
 
-    data = load_index()
-    matches = []
-    for it in data["items"].values():
-        sims = {
-            "ahash": similarity(qh["ahash"], it["ahash"]),
-            "dhash": similarity(qh["dhash"], it["dhash"]),
-            "phash": similarity(qh["phash"], it["phash"]),
-        }
-        best = max(sims.values())
-        pub = public_item(it)
-        pub["scores"] = {k: round(v * 100, 1) for k, v in sims.items()}
-        pub["score"] = round(best * 100, 1)
-        pub["label"] = label_for(best)
-        matches.append(pub)
-
-    matches.sort(key=lambda m: m["score"], reverse=True)
-    top = matches[:60]
-    strong = [m for m in top if m["score"] >= 65]
+    matches, library_size = search_library(img, limit=60)
+    strong = [m for m in matches if m["score"] >= 65]
 
     return jsonify(
         query="/api/query/" + qname,
         query_dims="%dx%d" % img.size,
-        matches=top,
+        matches=matches,
         strong_count=len(strong),
-        library_size=len(data["items"]),
+        library_size=library_size,
     )
 
 
@@ -569,7 +774,8 @@ def api_delete(item_id):
     it = data["items"].pop(item_id, None)
     if it:
         for p in (os.path.join(DB, it["path"]),
-                  os.path.join(THUMB, it["thumb"])):
+                  os.path.join(THUMB, it["thumb"]),
+                  os.path.join(FEATURES, item_id + ".npz")):
             try:
                 os.remove(p)
             except OSError:
@@ -584,7 +790,8 @@ def api_clear():
     data = load_index()
     for it in data["items"].values():
         for p in (os.path.join(DB, it["path"]),
-                  os.path.join(THUMB, it["thumb"])):
+                  os.path.join(THUMB, it["thumb"]),
+                  os.path.join(FEATURES, it["id"] + ".npz")):
             try:
                 os.remove(p)
             except OSError:
@@ -625,23 +832,17 @@ def cli_search(path):
     except Exception as e:
         print("Could not read image: %s" % e)
         sys.exit(1)
-    qh = compute_hashes(img)
-    data = load_index()
-    if not data["items"]:
+    matches, library_size = search_library(img, limit=20)
+    if not library_size:
         print("Library is empty. Index images first (--index-folder).")
         sys.exit(0)
-    matches = []
-    for it in data["items"].values():
-        sims = {k: similarity(qh[k], it[k]) for k in ("ahash", "dhash", "phash")}
-        matches.append((max(sims.values()), it, sims))
-    matches.sort(key=lambda x: -x[0])
-    print("Top matches for %s (library: %d images):" %
-          (path, len(data["items"])))
-    for best, it, sims in matches[:20]:
-        print("  %5.1f%%  %-28s  a=%.0f d=%.0f p=%.0f  %dx%d" % (
-            best * 100, it["filename"][:28], sims["ahash"] * 100,
-            sims["dhash"] * 100, sims["phash"] * 100,
-            it["width"], it["height"]))
+    print("Top matches for %s (library: %d images):" % (path, library_size))
+    for m in matches:
+        s = m["scores"]
+        local = ("%3.0f" % s["local"]) if s.get("local") is not None else "  -"
+        print("  %5.1f%%  %-28s  struct=%3.0f color=%3.0f local=%s  %dx%d" % (
+            m["score"], m["filename"][:28], s["structure"], s["color"],
+            local, m["width"], m["height"]))
 
 
 def cli_duplicates():

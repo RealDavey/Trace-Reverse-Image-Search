@@ -223,7 +223,7 @@ function cardHtml(m) {
       <div class="meta">${m.width}×${m.height} · ${fmtBytes(m.size_bytes)}</div>
       ${ex ? `<div class="meta">${ex}</div>` : ""}
       <div class="score-bar"><div class="score-fill" style="width:${m.score}%;background:${scoreColor(m.score)}"></div></div>
-      <div class="meta">match ${m.score}% · a:${m.scores.ahash} d:${m.scores.dhash} p:${m.scores.phash}</div>
+      <div class="meta" title="aHash ${m.scores.ahash} · dHash ${m.scores.dhash} · pHash ${m.scores.phash}">match ${m.score}% · structure ${m.scores.structure} · color ${m.scores.color}${m.scores.local != null ? " · local " + m.scores.local : ""}</div>
     </div>
   </div>`;
 }

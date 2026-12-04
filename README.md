@@ -7,10 +7,14 @@
 
 A self-contained reverse-image-search engine with two complementary powers:
 
-1. **Local "deep" search** — perceptual hashing (aHash + dHash + pHash) finds exact
-   duplicates, near-duplicates and visually similar images inside *your own* indexed
-   library, with a per-match similarity score and duplicate clustering. No external
-   APIs, no cloud, fully private.
+1. **Local "deep" search** — a three-signal fusion runs entirely on-device:
+   perceptual hashes (aHash + dHash + pHash) for structure, a 16×16 HSV color
+   histogram for palette, and **ORB local feature matching with RANSAC
+   verification** for geometry. The combination finds exact duplicates,
+   near-duplicates, *heavy crops*, recompressed copies and visually similar
+   images inside *your own* indexed library — with a per-match score breakdown
+   (structure / color / local) and duplicate clustering. No external APIs,
+   no cloud, fully private.
 2. **Web "deep" search** — one click launches the query image against every major
    reverse-image engine: Google Lens, Bing Visual Search, TinEye, Yandex, Baidu.
 
@@ -51,8 +55,17 @@ python app.py --duplicates                      # print duplicate / near-duplica
 
 ## Features
 
-- **Perceptual hashing** (aHash + dHash + pHash) for content-based similarity that
-  survives resizing, re-compression, watermarks and color shifts.
+- **Deep local search stack** — every query fuses three independent signals,
+  all computed on your machine:
+  1. **Structure** — aHash + dHash + pHash perceptual hashes (survive resizing,
+     re-compression and color shifts);
+  2. **Color** — 16×16 joint hue/saturation histogram intersection
+     (lighting-insensitive);
+  3. **Local geometry** — ORB keypoints + binary descriptors with ratio-test
+     filtering and RANSAC homography verification, which is what makes
+     *cropped / watermarked / partially edited* images still match their source.
+- **Score breakdown on every match** — `structure`, `color` and `local`
+  percentages alongside the fused score, so you can see *why* images matched.
 - **EXIF extraction** — camera make/model, software, capture date and GPS coordinates
   are read from each indexed image and shown on every result card.
 - **Folder bulk-indexing** — point the Library tab (or the CLI) at a directory and
@@ -64,7 +77,9 @@ python app.py --duplicates                      # print duplicate / near-duplica
 
 ## Tests
 
-Run the automated test suite (perceptual hashing, EXIF/GPS, API endpoints, PWA manifest/service worker, and CLI):
+Run the automated test suite (perceptual hashing, color histograms, ORB crop
+matching, score fusion, EXIF/GPS, API endpoints, PWA manifest/service worker,
+and CLI):
 
 ```bash
 pip install pytest

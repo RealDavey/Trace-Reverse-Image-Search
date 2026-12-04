@@ -1,10 +1,10 @@
 /* Trace PWA Service Worker — network-first shell with offline fallback */
-const CACHE_NAME = "trace-shell-v2";
+const CACHE_NAME = "trace-shell-v3";
 const PRECACHE_URLS = [
   "/",
   "/manifest.webmanifest",
-  "/static/style.css?v=5",
-  "/static/app.js?v=5",
+  "/static/style.css?v=6",
+  "/static/app.js?v=6",
   "/static/icons/icon-192.png",
   "/static/icons/icon-512.png"
 ];

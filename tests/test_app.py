@@ -42,6 +42,34 @@ def make_checker_image(size=(160, 120), cell=20) -> Image.Image:
     return img
 
 
+def make_textured_image(size=(320, 240), seed=7) -> Image.Image:
+    """Deterministic high-texture image (plenty of ORB keypoints)."""
+    import random
+    rng = random.Random(seed)
+    base = (rng.randrange(40, 200), rng.randrange(40, 200), rng.randrange(40, 200))
+    img = Image.new("RGB", size, base)
+    draw = ImageDraw.Draw(img)
+    w, h = size
+    for _ in range(45):
+        x0 = rng.randrange(0, w - 30)
+        y0 = rng.randrange(0, h - 30)
+        x1 = x0 + rng.randrange(15, 80)
+        y1 = y0 + rng.randrange(15, 80)
+        col = (rng.randrange(256), rng.randrange(256), rng.randrange(256))
+        if rng.random() < 0.5:
+            draw.rectangle([x0, y0, x1, y1], fill=col,
+                           outline=(255, 255, 255), width=2)
+        else:
+            draw.ellipse([x0, y0, x1, y1], fill=col,
+                         outline=(0, 0, 0), width=2)
+    for _ in range(20):
+        draw.line([(rng.randrange(w), rng.randrange(h)),
+                   (rng.randrange(w), rng.randrange(h))],
+                  fill=(rng.randrange(256), rng.randrange(256), rng.randrange(256)),
+                  width=3)
+    return img
+
+
 def img_bytes(img: Image.Image, fmt="JPEG", **save_kw) -> io.BytesIO:
     buf = io.BytesIO()
     img.save(buf, format=fmt, **save_kw)
@@ -296,3 +324,67 @@ def test_cli_index_search_and_duplicates(tmp_path):
         cwd=ROOT, env=env, capture_output=True, text=True, check=True,
     )
     assert "1 duplicate cluster(s)" in dups.stdout
+
+
+# --------------------------------------------------------------------------- #
+# Deep local search: color histogram, ORB, fusion, crop matching
+# --------------------------------------------------------------------------- #
+def test_color_histogram_similarity():
+    a = trace_app.compute_color_hist(make_gradient_image())
+    b = trace_app.compute_color_hist(make_gradient_image())
+    c = trace_app.compute_color_hist(make_checker_image())
+    assert trace_app.hist_intersection(a, b) > 0.97
+    assert trace_app.hist_intersection(a, c) < 0.6
+    # Histograms are normalized
+    assert abs(float(a.sum()) - 1.0) < 1e-5
+
+
+def test_fusion_scores_never_punish_strong_global_match():
+    f = trace_app.fuse_scores
+    assert f(1.0, 1.0, 1.0) == pytest.approx(1.0)
+    assert f(1.0, 1.0, None) == pytest.approx(1.0)
+    assert f(0.0, 0.0, None) == 0.0
+    # ORB boosts a weak global match (crop scenario)...
+    assert f(0.55, 0.7, 0.9) > f(0.55, 0.7, None)
+    # ...but never drags down a strong one when local evidence is thin
+    assert f(0.98, 0.99, 0.3) >= f(0.98, 0.99, None) - 1e-9
+    # Color-less fallback still works
+    assert f(0.9, None, None) == pytest.approx(0.9)
+
+
+def test_search_returns_deep_score_breakdown(client):
+    img = make_gradient_image()
+    client.post("/api/index", data={
+        "image": (img_bytes(img, "PNG"), "a.png")}, content_type="multipart/form-data")
+    r = client.post("/api/search", data={
+        "image": (img_bytes(img, "JPEG", quality=90), "q.jpg")}, content_type="multipart/form-data")
+    assert r.status_code == 200
+    m = r.get_json()["matches"][0]
+    for key in ("structure", "color", "local", "ahash", "dhash", "phash"):
+        assert key in m["scores"]
+    assert 0 <= m["score"] <= 100
+    assert m["scores"]["structure"] >= 90
+
+
+@pytest.mark.skipif(trace_app.cv2 is None, reason="OpenCV not available")
+def test_deep_search_matches_heavily_cropped_image(client):
+    """The headline capability: find the source image from a 25% crop,
+    where whole-image hashes alone would fail."""
+    src = make_textured_image(seed=11)
+    other = make_textured_image(seed=99)
+    r1 = client.post("/api/index", data={
+        "image": (img_bytes(src, "PNG"), "src.png")}, content_type="multipart/form-data")
+    id1 = r1.get_json()["item"]["id"]
+    r2 = client.post("/api/index", data={
+        "image": (img_bytes(other, "PNG"), "other.png")}, content_type="multipart/form-data")
+    id2 = r2.get_json()["item"]["id"]
+
+    crop = src.crop((60, 45, 220, 165))          # 160x120 = 25% of the source
+    r = client.post("/api/search", data={
+        "image": (img_bytes(crop, "PNG"), "crop.png")}, content_type="multipart/form-data")
+    matches = r.get_json()["matches"]
+    assert matches[0]["id"] == id1, "crop must rank its source first"
+    assert matches[0]["scores"]["local"] is not None
+    assert matches[0]["scores"]["local"] >= 40
+    assert matches[1]["id"] == id2
+    assert matches[0]["score"] - matches[1]["score"] >= 5
