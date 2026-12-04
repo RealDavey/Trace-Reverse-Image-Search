@@ -33,16 +33,25 @@ from PIL import Image
 # Paths
 # --------------------------------------------------------------------------- #
 BASE = os.path.dirname(os.path.abspath(__file__))
-DATA = os.path.join(BASE, "data")
-UPLOAD = os.path.join(DATA, "uploads")
-DB = os.path.join(DATA, "db")
-THUMB = os.path.join(DATA, "thumbnails")
-INDEX = os.path.join(DATA, "index.json")
+STATIC_DIR = os.path.join(BASE, "static")
 ALLOWED = (".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif",
            ".tif", ".tiff")
 
-for d in (DATA, UPLOAD, DB, THUMB):
-    os.makedirs(d, exist_ok=True)
+DATA = UPLOAD = DB = THUMB = INDEX = ""
+
+
+def set_data_dir(path):
+    global DATA, UPLOAD, DB, THUMB, INDEX
+    DATA = os.path.abspath(path)
+    UPLOAD = os.path.join(DATA, "uploads")
+    DB = os.path.join(DATA, "db")
+    THUMB = os.path.join(DATA, "thumbnails")
+    INDEX = os.path.join(DATA, "index.json")
+    for d in (DATA, UPLOAD, DB, THUMB):
+        os.makedirs(d, exist_ok=True)
+
+
+set_data_dir(os.environ.get("TRACE_DATA_DIR") or os.path.join(BASE, "data"))
 
 app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = 64 * 1024 * 1024  # 64 MB uploads
@@ -349,6 +358,23 @@ def find_duplicate_clusters(threshold=0.97):
 @app.route("/")
 def index():
     return render_template("index.html")
+
+
+@app.route("/manifest.webmanifest")
+def manifest():
+    return send_from_directory(
+        STATIC_DIR, "manifest.webmanifest", mimetype="application/manifest+json"
+    )
+
+
+@app.route("/sw.js")
+def service_worker():
+    resp = send_from_directory(
+        STATIC_DIR, "sw.js", mimetype="application/javascript"
+    )
+    resp.headers["Service-Worker-Allowed"] = "/"
+    resp.headers["Cache-Control"] = "no-cache"
+    return resp
 
 
 @app.route("/api/engines")

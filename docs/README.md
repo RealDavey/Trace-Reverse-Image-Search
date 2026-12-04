@@ -1,9 +1,7 @@
 # Screenshots
 
-Save your screenshots here with these exact filenames:
+Captured from the live Trace web UI:
 
-- `screenshot-home.png` — Search tab with the dropzone
-- `screenshot-library.png` — Library tab with indexed images
-- `screenshot-duplicates.png` — Duplicates tab with clusters
-
-They are referenced from the main README.
+- `screenshot-home.png` — Search tab (hero, dropzone, 3-step workflow)
+- `screenshot-library.png` — Library tab with indexed photos & EXIF metadata
+- `screenshot-duplicates.png` — Duplicates tab showing near-duplicate clusters

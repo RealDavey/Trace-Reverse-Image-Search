@@ -1,5 +1,12 @@
 # Trace — Reverse Image Search
 
+[![CI](https://github.com/YOUR-USERNAME/trace-reverse-image-search/actions/workflows/ci.yml/badge.svg)](https://github.com/YOUR-USERNAME/trace-reverse-image-search/actions/workflows/ci.yml)
+[![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-6366f1.svg)](https://www.python.org/)
+[![PWA Ready](https://img.shields.io/badge/PWA-Android%20%26%20Desktop-16a34a.svg)](static/manifest.webmanifest)
+[![License: MIT](https://img.shields.io/badge/License-MIT-a78bfa.svg)](LICENSE)
+
+> *After pushing to GitHub, replace `YOUR-USERNAME` in the CI badge URL above with your GitHub username so the live build status renders.*
+
 A self-contained reverse-image-search engine with two complementary powers:
 
 1. **Local "deep" search** — perceptual hashing (aHash + dHash + pHash) finds exact
@@ -8,6 +15,12 @@ A self-contained reverse-image-search engine with two complementary powers:
    APIs, no cloud, fully private.
 2. **Web "deep" search** — one click launches the query image against every major
    reverse-image engine: Google Lens, Bing Visual Search, TinEye, Yandex, Baidu.
+
+## Screenshots
+
+| Home (Search) | Library | Duplicates |
+|---|---|---|
+| ![Home](docs/screenshot-home.png) | ![Library](docs/screenshot-library.png) | ![Duplicates](docs/screenshot-duplicates.png) |
 
 ## Run
 
@@ -18,7 +31,15 @@ python app.py
 # open http://localhost:5000
 ```
 
-The app binds to `0.0.0.0:5000`.
+The app binds to `0.0.0.0:5000`. Set `TRACE_DATA_DIR=/custom/path` to store indexed data outside `./data`.
+
+## Android "Add to Home Screen" (PWA)
+
+Trace ships with a Web App Manifest (`/manifest.webmanifest`), adaptive maskable icons (`192×192` & `512×512`), and a network-first service worker (`/sw.js`):
+
+1. Open Trace in **Chrome on Android** (over `localhost` or HTTPS).
+2. Tap the browser menu (**⋮**) → **Add to Home screen** / **Install app**.
+3. Trace launches full-screen in `standalone` mode without browser chrome.
 
 ## CLI
 
@@ -29,8 +50,6 @@ python app.py --index-folder /path/to/photos   # recursively index a whole direc
 python app.py --search path/to/query.jpg        # rank library matches in the terminal
 python app.py --duplicates                      # print duplicate / near-duplicate clusters
 ```
-
-The web app always binds to `0.0.0.0:5000`.
 
 ## Features
 
@@ -43,37 +62,35 @@ The web app always binds to `0.0.0.0:5000`.
 - **Duplicate clustering** — union-find groups at ≥97% similarity.
 - **Web "deep" search** — one click launches the query on Google Lens, Bing, TinEye,
   Yandex and Baidu.
+- **Installable PWA** — standalone Android & desktop app experience via Web App Manifest + service worker.
 
-## How it works
+## Tests
 
-- Every indexed image is resized and reduced to three compact perceptual hashes.
-- A query image is hashed the same way; matches are ranked by the best Hamming-distance
-  similarity across the three hashes (aHash = average, dHash = gradient, pHash = DCT).
-- "Duplicates" clusters the library with union-find at a ≥97% similarity threshold.
+Run the automated test suite (perceptual hashing, EXIF/GPS, API endpoints, PWA manifest/service worker, and CLI):
+
+```bash
+pip install pytest
+pytest -v
+```
+
+GitHub Actions (`.github/workflows/ci.yml`) runs the full suite across Python 3.11, 3.12, and 3.13 on every push and pull request.
 
 ## API
 
-| Method | Endpoint            | Purpose                                  |
-|--------|---------------------|------------------------------------------|
-| POST   | `/api/index`        | add an image to the library              |
-| POST   | `/api/search`       | find similar images in the library       |
-| GET    | `/api/items`        | list indexed images                      |
-| GET    | `/api/duplicates`   | cluster duplicates / near-duplicates     |
-| DELETE | `/api/item/<id>`    | remove an image                          |
-| POST   | `/api/clear`        | clear the library                        |
-| GET    | `/api/engines`      | list reverse-search engines              |
+| Method | Endpoint                | Purpose                                  |
+|--------|-------------------------|------------------------------------------|
+| POST   | `/api/index`            | add an image to the library              |
+| POST   | `/api/index-folder`     | recursively index a server-side folder   |
+| POST   | `/api/search`           | find similar images in the library       |
+| GET    | `/api/items`            | list indexed images                      |
+| GET    | `/api/duplicates`       | cluster duplicates / near-duplicates     |
+| DELETE | `/api/item/<id>`        | remove an image                          |
+| POST   | `/api/clear`            | clear the library                        |
+| GET    | `/api/engines`          | list reverse-search engines              |
+| GET    | `/manifest.webmanifest` | PWA manifest                             |
+| GET    | `/sw.js`                | PWA service worker                       |
 
 Data lives in `data/` (uploads, db, thumbnails, index.json).
-
-## Screenshots
-
-Run the app (`python app.py`), open http://localhost:5000, and capture:
-
-| Home (Search) | Library | Duplicates |
-|---|---|---|
-| ![Home](docs/screenshot-home.png) | ![Library](docs/screenshot-library.png) | ![Duplicates](docs/screenshot-duplicates.png) |
-
-> Tip: drop your screenshots into a `docs/` folder with those filenames and they will render here automatically.
 
 ## License
 
