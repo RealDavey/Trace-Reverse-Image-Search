@@ -1,6 +1,6 @@
 # Trace — Reverse Image Search
 
-[![CI](https://github.com/RealDavey/trace-reverse-image-search/actions/workflows/ci.yml/badge.svg)](https://github.com/RealDavey/trace-reverse-image-search/actions/workflows/ci.yml)
+[![CI](https://github.com/RealDavey/Trace-Reverse-Image-Search/actions/workflows/ci.yml/badge.svg)](https://github.com/RealDavey/Trace-Reverse-Image-Search/actions/workflows/ci.yml)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-6366f1.svg)](https://www.python.org/)
 [![PWA Ready](https://img.shields.io/badge/PWA-Android%20%26%20Desktop-16a34a.svg)](static/manifest.webmanifest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-a78bfa.svg)](LICENSE)
