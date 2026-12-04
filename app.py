@@ -582,7 +582,9 @@ def main():
     parser = argparse.ArgumentParser(description="Trace reverse image search")
     parser.add_argument("--serve", action="store_true",
                         help="run the web server (default)")
-    parser.add_argument("--port", type=int, default=5000)
+    parser.add_argument("--port", type=int,
+                        default=int(os.environ.get("PORT", 5000)),
+                        help="port to serve on (default: $PORT or 5000)")
     parser.add_argument("--index-folder", help="recursively index a folder of images")
     parser.add_argument("--search", help="search an image against the library")
     parser.add_argument("--duplicates", action="store_true",
